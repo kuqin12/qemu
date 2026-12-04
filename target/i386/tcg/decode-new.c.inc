@@ -446,7 +446,7 @@ static void decode_group8(DisasContext *s, CPUX86State *env, X86OpEntry *entry, 
 static void decode_group9(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
 {
     static const X86OpEntry group9_reg =
-        X86_OP_ENTRY0(multi0F);  /* unconverted */
+        X86_OP_ENTRY1(multi0F, nop, v, nolea);  /* unconverted */
     static const X86OpEntry cmpxchg8b =
         X86_OP_ENTRY1(CMPXCHG8B,  M,q,  lock p_00 cpuid(CX8));
     static const X86OpEntry cmpxchg16b =
@@ -455,7 +455,7 @@ static void decode_group9(DisasContext *s, CPUX86State *env, X86OpEntry *entry, 
     int modrm = get_modrm(s, env);
     int op = (modrm >> 3) & 7;
 
-    if ((modrm >> 6) == 3) {
+    if ((modrm >> 6) == 3 || op == 6 || op == 7) {
         *entry = group9_reg;
     } else if (op == 1) {
         *entry = REX_W(s) ? cmpxchg16b : cmpxchg8b;
@@ -604,7 +604,7 @@ static void decode_0F77(DisasContext *s, CPUX86State *env, X86OpEntry *entry, ui
 static void decode_0F78(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
 {
     static const X86OpEntry opcodes_0F78[4] = {
-        {},
+        X86_OP_ENTRY1(multi0F, nop, v, nolea),
         X86_OP_ENTRY3(EXTRQ_i,       V,x, None,None, I,w,  cpuid(SSE4A)), /* AMD extension */
         {},
         X86_OP_ENTRY3(INSERTQ_i,     V,x, U,x, I,w,        cpuid(SSE4A)), /* AMD extension */
@@ -619,7 +619,7 @@ static void decode_0F79(DisasContext *s, CPUX86State *env, X86OpEntry *entry, ui
     } else if (s->prefix & PREFIX_DATA) {
         entry->gen = gen_EXTRQ_r; /* AMD extension */
     } else {
-        entry->gen = NULL;
+        *entry = (X86OpEntry) X86_OP_ENTRY1(multi0F, nop, v, nolea);
     };
 }
 

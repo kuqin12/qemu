@@ -37,6 +37,9 @@
 #include "qapi/error.h"
 #include "qapi/visitor.h"
 #include "qemu/module.h"
+#include "qemu/error-report.h"
+#include "system/qtest.h"
+#include "system/tcg.h"
 
 /****************************************************************************
  * Q35 host
@@ -583,6 +586,34 @@ static void mch_realize(PCIDevice *d, Error **errp)
         return;
     }
 
+    if (mch->has_stm_test_txt) {
+        MachineState *ms = MACHINE(qdev_get_machine());
+        uint8_t *data;
+        const hwaddr base = 0xfed30000;
+        const unsigned heap_offset = 0x1000;
+        const unsigned heap_size = 0x28;
+
+        if ((!tcg_enabled() && !qtest_enabled()) || !mch->has_smm_ranges) {
+            error_setg(errp, "x-stm-test-txt requires TCG and SMM");
+            return;
+        }
+        if (!memory_region_init_rom(&mch->stm_test_txt, OBJECT(mch),
+                                    "stm-test-txt", 8 * KiB, errp)) {
+            return;
+        }
+        data = memory_region_get_ram_ptr(&mch->stm_test_txt);
+        stq_le_p(data, 1);                            /* TXT.STS.SENTER_DONE */
+        stq_le_p(data + 0x300, base + heap_offset);    /* TXT.HEAP.BASE */
+        stq_le_p(data + 0x308, heap_size);             /* TXT.HEAP.SIZE */
+        stq_le_p(data + heap_offset, heap_size);
+        stl_le_p(data + heap_offset + 8, 3);          /* BIOS-to-OS version */
+        stl_le_p(data + heap_offset + 0x20, ms->smp.cpus);
+        memory_region_add_subregion(mch->system_memory, base,
+                                    &mch->stm_test_txt);
+        warn_report("x-stm-test-txt: synthetic TXT status/heap for testing; "
+                    "no measured launch or attestation trust");
+    }
+
     /* setup pci memory mapping */
     pc_pci_as_mapping_init(mch->system_memory, mch->pci_address_space);
 
@@ -672,6 +703,7 @@ static const Property mch_props[] = {
     DEFINE_PROP_UINT16("extended-tseg-mbytes", MCHPCIState, ext_tseg_mbytes,
                        64),
     DEFINE_PROP_BOOL("smbase-smram", MCHPCIState, has_smram_at_smbase, true),
+    DEFINE_PROP_BOOL("x-stm-test-txt", MCHPCIState, has_stm_test_txt, false),
 };
 
 static void mch_class_init(ObjectClass *klass, const void *data)

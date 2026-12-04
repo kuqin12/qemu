@@ -629,6 +629,40 @@ static bool msr_smrr_needed(void *opaque)
            env->msr_smm_feature_control != 0;
 }
 
+static bool stm_needed(void *opaque)
+{
+    X86CPU *cpu = opaque;
+
+    return cpu->tcg_stm;
+}
+
+static int stm_pre_load(void *opaque)
+{
+    X86CPU *cpu = opaque;
+
+    if (!cpu->tcg_stm) {
+        error_report("Incoming STM CPU state requires x-stm=on");
+        return -EINVAL;
+    }
+    return 0;
+}
+
+static const VMStateDescription vmstate_stm = {
+    .name = "cpu/tcg-stm",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = stm_needed,
+    .pre_load = stm_pre_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_BOOL(env.stm_vmx_active, X86CPU),
+        VMSTATE_BOOL(env.stm_vmx_suspended, X86CPU),
+        VMSTATE_BOOL(env.stm_active, X86CPU),
+        VMSTATE_UINT64(env.stm_vmxon, X86CPU),
+        VMSTATE_UINT64(env.stm_vmcs, X86CPU),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
 static const VMStateDescription vmstate_msr_smrr = {
     .name = "cpu/msr_smrr",
     .version_id = 1,
@@ -1952,6 +1986,7 @@ const VMStateDescription vmstate_x86_cpu = {
         &vmstate_tsc_khz,
         &vmstate_msr_smi_count,
         &vmstate_msr_smm_monitor_ctl,
+        &vmstate_stm,
         &vmstate_msr_smrr,
         &vmstate_smm_intel,
         &vmstate_pkru,

@@ -278,6 +278,10 @@ void do_smm_enter(X86CPU *cpu)
     log_cpu_state_mask(CPU_LOG_INT, CPU(cpu), CPU_DUMP_CCOP);
 
     env->msr_smi_count++;
+    if (env->stm_vmx_active) {
+        env->stm_vmx_suspended = true;
+        env->stm_vmx_active = false;
+    }
     env->hflags |= HF_SMM_MASK;
     if (env->hflags2 & HF2_NMI_MASK) {
         env->hflags2 |= HF2_SMM_INSIDE_NMI_MASK;
@@ -534,6 +538,10 @@ void helper_rsm(CPUX86State *env)
 {
     X86CPU *cpu = env_archcpu(env);
 
+    if (env->stm_active) {
+        raise_exception_ra(env, EXCP06_ILLOP, GETPC());
+    }
+
     if (env->features[FEAT_8000_0001_EDX] & CPUID_EXT2_LM) {
         if (IS_INTEL_CPU(env)) {
             rsm_load_regs_64_intel(env);
@@ -549,6 +557,10 @@ void helper_rsm(CPUX86State *env)
     }
     env->hflags2 &= ~HF2_SMM_INSIDE_NMI_MASK;
     env->hflags &= ~HF_SMM_MASK;
+    if (env->stm_vmx_suspended) {
+        env->stm_vmx_active = true;
+        env->stm_vmx_suspended = false;
+    }
 
     qemu_log_mask(CPU_LOG_INT, "SMM: after RSM\n");
     log_cpu_state_mask(CPU_LOG_INT, CPU(cpu), CPU_DUMP_CCOP);

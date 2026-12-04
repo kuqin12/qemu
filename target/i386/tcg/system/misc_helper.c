@@ -27,6 +27,7 @@
 #include "system/memory.h"
 #include "exec/cputlb.h"
 #include "tcg/helper-tcg.h"
+#include "tcg/stm.h"
 #include "hw/i386/apic.h"
 
 void helper_outb(CPUX86State *env, uint32_t port, uint32_t data)
@@ -78,6 +79,11 @@ void helper_write_crN(CPUX86State *env, int reg, target_ulong t0)
 {
     switch (reg) {
     case 0:
+        if (env->stm_vmx_active &&
+            ((t0 & STM_CR0_FIXED0) != STM_CR0_FIXED0 ||
+             (t0 & ~(uint64_t)STM_CR0_FIXED1))) {
+            raise_exception_err_ra(env, EXCP0D_GPF, 0, GETPC());
+        }
         /*
         * If we reach this point, the CR0 write intercept is disabled.
         * But we could still exit if the hypervisor has requested the selective
@@ -92,6 +98,9 @@ void helper_write_crN(CPUX86State *env, int reg, target_ulong t0)
     case 3:
         if ((env->efer & MSR_EFER_LMA) &&
                 (t0 & ((~0ULL) << env_archcpu(env)->phys_bits))) {
+            if (env_archcpu(env)->tcg_stm) {
+                raise_exception_err_ra(env, EXCP0D_GPF, 0, GETPC());
+            }
             cpu_vmexit(env, SVM_EXIT_ERR, 0, GETPC());
         }
         if (!(env->efer & MSR_EFER_LMA)) {
@@ -100,7 +109,13 @@ void helper_write_crN(CPUX86State *env, int reg, target_ulong t0)
         cpu_x86_update_cr3(env, t0);
         break;
     case 4:
+        if (env->stm_vmx_active && !(t0 & CR4_VMXE_MASK)) {
+            raise_exception_err_ra(env, EXCP0D_GPF, 0, GETPC());
+        }
         if (t0 & cr4_reserved_bits(env)) {
+            if (env_archcpu(env)->tcg_stm) {
+                raise_exception_err_ra(env, EXCP0D_GPF, 0, GETPC());
+            }
             cpu_vmexit(env, SVM_EXIT_ERR, 0, GETPC());
         }
         if (((t0 ^ env->cr[4]) & CR4_LA57_MASK) &&
@@ -141,6 +156,21 @@ void helper_wrmsr(CPUX86State *env)
         ((uint64_t)((uint32_t)env->regs[R_EDX]) << 32);
 
     switch ((uint32_t)env->regs[R_ECX]) {
+    case MSR_IA32_FEATURE_CONTROL:
+        if (env_archcpu(env)->tcg_stm) {
+            if ((env->msr_ia32_feature_control & FEATURE_CONTROL_LOCKED) ||
+                (val & ~(uint64_t)(FEATURE_CONTROL_LOCKED |
+                         FEATURE_CONTROL_VMXON_ENABLED_OUTSIDE_SMX))) {
+                goto error;
+            }
+            env->msr_ia32_feature_control = val;
+        }
+        break;
+    case MSR_IA32_VMX_BASIC ... MSR_IA32_VMX_VMFUNC:
+        if (env_archcpu(env)->tcg_stm) {
+            goto error;
+        }
+        break;
     case MSR_IA32_SYSENTER_CS:
         env->sysenter_cs = val & 0xffff;
         break;
@@ -287,12 +317,16 @@ void helper_wrmsr(CPUX86State *env)
         env->tsc_aux = val;
         break;
     case MSR_IA32_SMM_MONITOR_CTL:
+        if (env_archcpu(env)->tcg_stm &&
+            (!(env->hflags & HF_SMM_MASK) ||
+             (val & ~(uint64_t)MSR_IA32_SMM_MONITOR_CTL_MASK))) {
+            goto error;
+        }
         /*
          * IA32_SMM_MONITOR_CTL holds the MSEG base programmed by firmware.
          * Only Valid (bit 0), BlockSmi (bit 2) and MsegBase (bits 31:12) are
          * defined; the rest are reserved and are dropped here rather than
-         * raising #GP. TCG does not emulate the dual-monitor treatment - this
-         * is storage only, so firmware can read back what it wrote.
+         * raising #GP unless x-stm is enabled.
          */
         env->msr_smm_monitor_ctl = val & MSR_IA32_SMM_MONITOR_CTL_MASK;
         break;
@@ -358,6 +392,13 @@ void helper_rdmsr(CPUX86State *env)
     cpu_svm_check_intercept_param(env, SVM_EXIT_MSR, 0, GETPC());
 
     switch ((uint32_t)env->regs[R_ECX]) {
+    case MSR_IA32_FEATURE_CONTROL:
+        val = x86_cpu->tcg_stm ? env->msr_ia32_feature_control : 0;
+        break;
+    case MSR_IA32_VMX_BASIC ... MSR_IA32_VMX_VMFUNC:
+        val = x86_cpu->tcg_stm ?
+              stm_vmx_msr(env, (uint32_t)env->regs[R_ECX]) : 0;
+        break;
     case MSR_IA32_SYSENTER_CS:
         val = env->sysenter_cs;
         break;

@@ -245,6 +245,9 @@ STUB_HELPER(stgi, TCGv_env env)
 STUB_HELPER(svm_check_intercept, TCGv_env env, TCGv_i32 type)
 STUB_HELPER(vmload, TCGv_env env, TCGv_i32 aflag)
 STUB_HELPER(vmmcall, TCGv_env env)
+STUB_HELPER(stm_pointer, TCGv_env env, TCGv addr, TCGv_i32 op)
+STUB_HELPER(stm_vmcs, TCGv_env env, TCGv field, TCGv operand, TCGv_i32 op)
+STUB_HELPER(stm_control, TCGv_env env, TCGv_i32 op, TCGv_i32 len)
 STUB_HELPER(vmrun, TCGv_env env, TCGv_i32 aflag, TCGv_i32 pc_ofs)
 STUB_HELPER(vmsave, TCGv_env env, TCGv_i32 aflag)
 STUB_HELPER(write_crN, TCGv_env env, TCGv_i32 reg, TCGv val)
@@ -2706,8 +2709,59 @@ static void gen_multi0F(DisasContext *s, X86DecodedInsn *decode)
 
     /* now check op code */
     switch (b) {
+    case 0x178: /* VMREAD */
+    case 0x179: /* VMWRITE */
+#ifdef CONFIG_USER_ONLY
+        goto illegal_op;
+#else
+        if (!(s->cpuid_ext_features & CPUID_EXT_VMX) || !CODE64(s) ||
+            (prefixes & (PREFIX_LOCK | PREFIX_REPZ | PREFIX_REPNZ |
+                         PREFIX_DATA))) {
+            goto illegal_op;
+        }
+        reg = ((modrm >> 3) & 7) | REX_R(s);
+        op = b == 0x179 ? 1 : 0;
+        if ((modrm >> 6) == 3) {
+            rm = (modrm & 7) | REX_B(s);
+            if (op) {
+                tcg_gen_mov_tl(s->T0, cpu_regs[rm]);
+            } else {
+                tcg_gen_movi_tl(s->T0, rm);
+            }
+        } else {
+            gen_lea_modrm(s, decode);
+            tcg_gen_mov_tl(s->T0, s->A0);
+            op |= 2;
+        }
+        gen_update_cc_op(s);
+        gen_helper_stm_vmcs(tcg_env, cpu_regs[reg], s->T0,
+                            tcg_constant_i32(op));
+        assume_cc_op(s, CC_OP_EFLAGS);
+        break;
+#endif
+
     case 0x1c7: /* RDSEED, RDPID with f3 prefix */
         mod = (modrm >> 6) & 3;
+        op = (modrm >> 3) & 7;
+        if (mod != 3 && (op == 6 || op == 7)) {
+#ifdef CONFIG_USER_ONLY
+            goto illegal_op;
+#else
+            if (!(s->cpuid_ext_features & CPUID_EXT_VMX) || !CODE64(s) ||
+                (prefixes & (PREFIX_LOCK | PREFIX_REPNZ)) ||
+                ((prefixes & PREFIX_DATA) && (prefixes & PREFIX_REPZ)) ||
+                (op == 7 && (prefixes & (PREFIX_DATA | PREFIX_REPZ)))) {
+                goto illegal_op;
+            }
+            op = op == 7 ? 3 : (prefixes & PREFIX_REPZ) ? 0 :
+                 (prefixes & PREFIX_DATA) ? 1 : 2;
+            gen_lea_modrm(s, decode);
+            gen_update_cc_op(s);
+            gen_helper_stm_pointer(tcg_env, s->A0, tcg_constant_i32(op));
+            assume_cc_op(s, CC_OP_EFLAGS);
+            break;
+#endif
+        }
         switch ((modrm >> 3) & 7) {
         case 7:
             if (mod != 3 ||
@@ -2818,6 +2872,27 @@ static void gen_multi0F(DisasContext *s, X86DecodedInsn *decode)
 
     case 0x101:
         switch (modrm) {
+        case 0xc1: /* VMCALL */
+        case 0xc2: /* VMLAUNCH */
+        case 0xc3: /* VMRESUME */
+        case 0xc4: /* VMXOFF */
+#ifdef CONFIG_USER_ONLY
+            goto illegal_op;
+#else
+            if (!(s->cpuid_ext_features & CPUID_EXT_VMX) || !CODE64(s) ||
+                (prefixes & (PREFIX_LOCK | PREFIX_REPZ | PREFIX_REPNZ |
+                             PREFIX_DATA))) {
+                goto illegal_op;
+            }
+            gen_update_cc_op(s);
+            gen_update_eip_cur(s);
+            gen_helper_stm_control(tcg_env, tcg_constant_i32(modrm - 0xc1),
+                                   cur_insn_len_i32(s));
+            tcg_gen_exit_tb(NULL, 0);
+            s->base.is_jmp = DISAS_NORETURN;
+            break;
+#endif
+
         CASE_MODRM_MEM_OP(0): /* sgdt */
             if (s->flags & HF_UMIP_MASK && !check_cpl0(s)) {
                 break;

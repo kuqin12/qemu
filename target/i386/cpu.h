@@ -2046,6 +2046,13 @@ typedef struct CPUArchState {
     uint64_t msr_bndcfgs;
     uint64_t efer;
 
+    /* Experimental TCG STM call state, cleared by RESET and INIT. */
+    bool stm_vmx_active;
+    bool stm_vmx_suspended;
+    bool stm_active;
+    uint64_t stm_vmxon;
+    uint64_t stm_vmcs;
+
     /* Beginning of state preserved by INIT (dummy marker).  */
     struct {} start_init_save;
 
@@ -2407,6 +2414,7 @@ struct ArchCPU {
     bool migratable;
     bool migrate_smi_count;
     bool migrate_error_code;
+    bool tcg_stm;
     uint32_t apic_id;
 
     /* Enables publishing of TSC increment and Local APIC bus frequencies to
@@ -3081,6 +3089,10 @@ static inline bool hyperv_feat_enabled(X86CPU *cpu, int feat)
 static inline uint64_t cr4_reserved_bits(CPUX86State *env)
 {
     uint64_t reserved_bits = CR4_RESERVED_MASK;
+    if (env_archcpu(env)->tcg_stm &&
+        (env->features[FEAT_1_ECX] & CPUID_EXT_VMX)) {
+        reserved_bits &= ~CR4_VMXE_MASK;
+    }
     if (!env->features[FEAT_XSAVE]) {
         reserved_bits |= CR4_OSXSAVE_MASK;
     }

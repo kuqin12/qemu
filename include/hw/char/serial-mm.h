@@ -40,9 +40,19 @@ struct SerialMM {
 
     SerialState serial;
 
+    /* Memory mapped shadow of the PCI config header, only used in lpss mode */
+    MemoryRegion cfg;
+
     hwaddr addr;
     uint8_t regshift;
     uint8_t endianness;
+    bool lpss;
+
+    /*
+     * DesignWare MCR bits that the 16550 core discards. Kept here so that
+     * firmware can read back what it wrote, as it does on real hardware.
+     */
+    uint8_t mcr_ext;
 };
 
 SerialMM *serial_mm_init(MemoryRegion *address_space,

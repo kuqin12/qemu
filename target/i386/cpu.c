@@ -905,8 +905,9 @@ void x86_cpu_vendor_words2str(char *dst, uint32_t vendor1,
  * enabled by any CPU model and must be requested explicitly, e.g.
  * "-cpu qemu64,vendor=GenuineIntel,vmx=on".
  *
- * TCG does NOT emulate VMX: VMXON and the other VMX instructions still raise
- * #UD, and the VMX capability MSRs (0x480-0x491) read as zero.
+ * Without x-stm, VMX instructions still raise #UD and the capability MSRs
+ * read as zero.  x-stm enables only the experimental STM call/return path,
+ * not general-purpose VMX virtualization.
  */
 #define TCG_EXT_FEATURES (CPUID_EXT_SSE3 | CPUID_EXT_PCLMULQDQ | \
           CPUID_EXT_MONITOR | CPUID_EXT_SSSE3 | CPUID_EXT_CX16 | \
@@ -10131,6 +10132,15 @@ static void x86_cpu_realizefn(DeviceState *dev, Error **errp)
         goto out;
     }
 
+    if (cpu->tcg_stm &&
+        (TARGET_LONG_BITS != 64 || !tcg_enabled() || !IS_INTEL_CPU(env) ||
+         !(env->features[FEAT_1_ECX] & CPUID_EXT_VMX) ||
+         !(env->features[FEAT_8000_0001_EDX] & CPUID_EXT2_LM))) {
+        error_setg(errp, "x-stm requires TCG, an Intel CPU, vmx=on "
+                   "and long mode");
+        return;
+    }
+
     /*
      * Override env->features[FEAT_PERF_CAPABILITIES].LBR_FMT
      * with user-provided setting.
@@ -10850,6 +10860,7 @@ static const Property x86_cpu_properties[] = {
     DEFINE_PROP_BOOL("x-migrate-smi-count", X86CPU, migrate_smi_count,
                      true),
     DEFINE_PROP_BOOL("x-migrate-error-code", X86CPU, migrate_error_code, true),
+    DEFINE_PROP_BOOL("x-stm", X86CPU, tcg_stm, false),
     /*
      * lecacy_cache defaults to true unless the CPU model provides its
      * own cache information (see x86_cpu_load_def()).

@@ -49,6 +49,8 @@ struct MCHPCIState {
     MemoryRegion smram, low_smram, high_smram;
     MemoryRegion tseg_blackhole, tseg_window;
     MemoryRegion smbase_blackhole, smbase_window;
+    MemoryRegion stm_test_txt;
+    bool has_stm_test_txt;
     bool has_smram_at_smbase;
     bool has_smm_ranges;
     Range pci_hole;

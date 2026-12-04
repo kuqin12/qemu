@@ -30,9 +30,34 @@ EXTRA_RUNS+=$(MULTIARCH_RUNS)
 	$(CC) $(CFLAGS) $(EXTRA_CFLAGS) $< -o $@ $(LDFLAGS)
 
 memory: CFLAGS+=-DCHECK_UNALIGNED=1
+stm: CFLAGS+=-mno-red-zone
+stm: $(CRT_OBJS) $(MINILIB_OBJS)
 
 # Running
 QEMU_OPTS+=-device isa-debugcon,chardev=output -device isa-debug-exit,iobase=0xf4,iosize=0x4 -kernel
+
+run-stm: QEMU_OPTS = -machine q35 -bios bios-microvm.bin -accel tcg \
+	-cpu qemu64,vendor=GenuineIntel,vmx=on,x-stm=on \
+	-device isa-debugcon,chardev=output \
+	-device isa-debug-exit,iobase=0xf4,iosize=0x4 -kernel
+run-stm: stm
+	$(call run-test, stm, $(QEMU) -monitor none -display none \
+		-chardev file$(COMMA)path=stm.out$(COMMA)id=output \
+		$(QEMU_OPTS) $<)
+	$(call quiet-command, grep -q 'STM MSEG execution and return: PASS' stm.out, \
+		TEST, verifying STM executed and returned)
+
+run-stm-disabled: QEMU_OPTS = -machine q35 -bios bios-microvm.bin -accel tcg \
+	-cpu qemu64,vendor=GenuineIntel,vmx=on \
+	-device isa-debugcon,chardev=output \
+	-device isa-debug-exit,iobase=0xf4,iosize=0x4 -kernel
+run-stm-disabled: stm
+	$(call run-test, stm-disabled, $(QEMU) -monitor none -display none \
+		-chardev file$(COMMA)path=stm-disabled.out$(COMMA)id=output \
+		$(QEMU_OPTS) $<)
+	$(call quiet-command, grep -q 'STM disabled: PASS' stm-disabled.out, \
+		TEST, verifying STM remains opt-in)
+EXTRA_RUNS+=run-stm-disabled
 
 ifeq ($(CONFIG_PLUGIN),y)
 run-plugin-patch-target-with-libpatch.so:		\
